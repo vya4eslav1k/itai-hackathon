@@ -1,10 +1,10 @@
-# Перераспределение самокатов
+# Scooter Rebalancing
 
-Прототип на Java 21 назначает фургоны зонам и планирует перевозки. React-демо показывает граф дорог, маршруты фургонов, загрузку, остатки в парковках и события. Решение читает сценарии общего бенчмарка версии 2.
+A Java 21 prototype that assigns vans to zones and plans scooter transfers. A React demo renders the road graph, van routes, load, parking leftovers, and events. The solver reads scenarios from the shared benchmark suite (version 2).
 
-## Демо
+## Demo
 
-Из корня репозитория выполните команды ниже. Для сборки нужны JDK 21, Maven и Node.js 22.12+.
+Run the commands below from the repository root. Building requires JDK 21, Maven, and Node.js 22.12+.
 
 ```sh
 mvn package
@@ -13,9 +13,9 @@ npm --prefix frontend run build
 java -jar target/rebalancing.jar serve
 ```
 
-Откройте **http://127.0.0.1:8080**. Для демонстрации начните с `edge_closure_detour`. На первой минуте закроется дорога X–D. Фургон v0 завершит текущий проезд до X и продолжит через C. В разделе «Фургоны» раскройте v0, чтобы показать остановки, фактическую последовательность дорог и время проезда. Ручное перекрытие можно добавить на выбранной отметке времени.
+Open **http://127.0.0.1:8080**. For a quick demonstration, start with `edge_closure_detour`. At minute one, road X-D closes. Van v0 finishes its current leg to X and continues through C. In the "Vans" panel, expand v0 to see its stops, the actual road sequence, and traversal times. You can also add a manual road closure at a chosen timestamp.
 
-## Формат для общего оценщика
+## Shared evaluator format
 
 ```sh
 java -jar target/rebalancing.jar solve benchmarks/benchmarks_v2/cases/edge_closure_detour.json /tmp/solution.json
@@ -23,14 +23,14 @@ python3 benchmarks/benchmarks_v2/benchmark.py evaluate benchmarks/benchmarks_v2/
 python3 scripts/check_benchmarks.py
 ```
 
-`solve` выдаёт `routes` со списком всех фургонов и явными `edge_ids` для каждой остановки. Команда `simulate` по тому же входу выдаёт трассу событий, пробег, время и остатки. При незавершённом маршруте используйте `simulate` для диагностики. Формат решения общего оценщика привязывает проезды к достигнутым остановкам.
+`solve` emits `routes` with a list of all vans and explicit `edge_ids` for every stop. The `simulate` command takes the same input and produces an event trace, distance, time, and leftovers. If a route is incomplete, use `simulate` to diagnose it. The shared evaluator's solution format ties each leg to the stops it reaches.
 
-`scripts/check_benchmarks.py` прогоняет весь манифест через Java и общий Python-оценщик. Сводка показывает средний пробег и время завершения последнего фургона по группам сложности рядом с базовым greedy.
+`scripts/check_benchmarks.py` runs the whole manifest through the Java solver and the shared Python evaluator. The summary reports average distance and the completion time of the last van per difficulty group, alongside a greedy baseline.
 
-## Алгоритмы курса
+## Course algorithms
 
-- **Жадный выбор** из лекции 5 строит начальный план. Для очередной зоны с дефицитом выбирается перевозка, которую фургон может закончить раньше остальных. При равном времени приоритет получает меньший пробег на самокат. Каждая перевозка укладывается во вместимость фургона.
-- **A\*** из лекции 6 находит пути по времени проезда для выбранного периода. При равном времени используется меньший пробег. Эвристика — евклидово расстояние, умноженное на минимальное время на единицу расстояния среди рёбер. На картах без координат она равна нулю. После перекрытия исключаются закрытые рёбра, а уже начатый проезд завершается.
-- **Имитация отжига** по лекции 6 и `Tutorial_06_Simulated_Annealing.ipynb` улучшает жадный план. Сосед получается разворотом отрезка (2-opt), ухудшение принимается с вероятностью `exp(-Δ/T)`, температура снижается геометрически. План представлен перевозками с разделителями фургонов. Цена складывается из пробега и штрафа за выход за расчётное время с резервом на перекрытия. Это эвристический поиск.
+- **Greedy selection** (lecture 5) builds the initial plan. For the next zone with a deficit, it picks the transfer a van can finish earliest. On equal time, lower distance per scooter wins. Every transfer fits within the van's capacity.
+- **A\*** (lecture 6) finds paths by traversal time for the selected period. On equal time, lower distance wins. The heuristic is Euclidean distance multiplied by the minimum time per unit distance among edges; on maps without coordinates it is zero. After a closure, closed edges are excluded, and a leg already in progress is completed.
+- **Simulated annealing** (lecture 6 and `Tutorial_06_Simulated_Annealing.ipynb`) improves the greedy plan. A neighbor is produced by reversing a segment (2-opt); a worsening is accepted with probability `exp(-delta/T)`, and the temperature decreases geometrically. The plan is represented as transfers with van separators. The cost combines distance and a penalty for exceeding the estimated time, with a reserve for closures. This is a heuristic search.
 
-Начальный план строится по открытой сети. При ручном перекрытии сервер воспроизводит детерминированную симуляцию до выбранной отметки времени. Затем новое событие передаётся маршрутизатору и при необходимости запускается новый поиск A*. Если фургон лишился пути к месту погрузки, незапущенную перевозку может принять свободный фургон с открытым маршрутом. Такой запуск доступен через `simulate` и веб-демо. Формат бенчмарка связывает все маршруты со стартом в нулевую минуту, поэтому передача задания после старта остаётся в трассе симуляции.
+The initial plan is built on the open network. On a manual closure, the server replays the deterministic simulation up to the chosen timestamp. The new event is then passed to the router, which starts a fresh A* search if needed. If a van loses its path to a pickup location, an unstarted transfer can be taken over by an idle van with an open route. This replanning is available through `simulate` and the web demo. The benchmark format ties every route to a start at minute zero, so handing over a task after the start remains in the simulation trace.
