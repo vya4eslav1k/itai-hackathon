@@ -1,20 +1,93 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScenarioMap, truckColors } from "./ScenarioMap.jsx";
 
-const periodNames = { morning: "Утро", daytime: "День", evening: "Вечер", night: "Ночь" };
+const periodNames = {
+    morning: "Morning",
+    daytime: "Daytime",
+    evening: "Evening",
+    night: "Night",
+};
+
 const scenarioGroups = [
-    ["Контрольные", "edge_"],
-    ["Лёгкие", "easy_"],
-    ["Средние", "medium_"],
-    ["Сложные", "hard_"],
+    ["Edge", "edge_"],
+    ["Easy", "easy_"],
+    ["Medium", "medium_"],
+    ["Hard", "hard_"],
 ];
 
-const number = new Intl.NumberFormat("ru", { maximumFractionDigits: 2 });
+const speedOptions = [1, 4, 10];
+const formatNum = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+
+function plural(count, singular, pluralForm = `${singular}s`) {
+    return `${count} ${count === 1 ? singular : pluralForm}`;
+}
+
+function PlayIcon() {
+    return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <polygon points="6 4 20 12 6 20 6 4" />
+        </svg>
+    );
+}
+
+function PauseIcon() {
+    return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="4" width="4" height="16" rx="1" />
+            <rect x="14" y="4" width="4" height="16" rx="1" />
+        </svg>
+    );
+}
+
+function ReplayIcon() {
+    return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+            <path d="M3 3v5h5" />
+        </svg>
+    );
+}
+
+function BanIcon() {
+    return (
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <path d="m4.9 4.9 14.2 14.2" />
+        </svg>
+    );
+}
+
+function AlertIcon() {
+    return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+    );
+}
+
+function CheckIcon() {
+    return (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12" />
+        </svg>
+    );
+}
 
 async function readJson(path, options) {
     const response = await fetch(path, options);
     if (!response.ok) {
-        throw new Error("Сервер не смог запустить сценарий. Попробуйте ещё раз.");
+        let detail = "The server could not run this scenario.";
+        try {
+            const body = await response.json();
+            if (body?.error) {
+                detail = body.error;
+            }
+        } catch {
+            detail = "The server could not run this scenario.";
+        }
+        throw new Error(detail);
     }
     return response.json();
 }
@@ -33,73 +106,126 @@ function playbackState(scenario, result, minute) {
             if (movement.depart_minute > minute) {
                 break;
             }
+            const span = Math.max(movement.arrive_minute - movement.depart_minute, 0.001);
             const elapsed = Math.min(minute, movement.arrive_minute) - movement.depart_minute;
-            distance += edges.get(movement.edge_id).distance_km * elapsed / (movement.arrive_minute - movement.depart_minute);
+            distance += (edges.get(movement.edge_id).distance_km * elapsed) / span;
         }
     }
 
-    const remaining = scenario.stations.reduce((total, station) => total + Math.max(0, station.target - stock[station.id]), 0);
-    const closed = new Set(result.closures.filter((closure) => closure.at_minute <= minute).flatMap((closure) => closure.edge_ids));
+    const remaining = scenario.stations.reduce(
+        (total, station) => total + Math.max(0, station.target - stock[station.id]),
+        0,
+    );
+    const closed = new Set(
+        result.closures
+            .filter((closure) => closure.at_minute <= minute)
+            .flatMap((closure) => closure.edge_ids),
+    );
     return { stock, distance, remaining, closed };
 }
 
 function eventLog(result) {
     const closures = result.closures.map((closure) => ({
         minute: closure.at_minute,
-        label: "Перекрыта дорога",
+        label: "Road closed",
         detail: closure.edge_ids.join(", "),
         kind: "closure",
     }));
     const reroutes = result.reroutes.map((reroute) => ({
         minute: reroute.at_minute,
-        label: reroute.new_edge_ids.length ? `${reroute.truck_id} перестроил маршрут` : `${reroute.truck_id}: объезд недоступен`,
-        detail: reroute.new_edge_ids.join(" → ") || reroute.node_id,
-        kind: "reroute",
+        label: reroute.new_edge_ids.length
+            ? `${reroute.truck_id} rerouted`
+            : `${reroute.truck_id} blocked`,
+        detail: reroute.new_edge_ids.join(" -> ") || `Stuck at ${reroute.node_id}`,
+        kind: reroute.new_edge_ids.length ? "reroute" : "closure",
     }));
     const reassignments = (result.reassignments ?? []).map((assignment) => ({
         minute: assignment.at_minute,
-        label: assignment.to_truck_id + " принял перевозку",
-        detail: assignment.from_truck_id + " → " + assignment.to_truck_id + " · " + assignment.station_id,
-        kind: "reroute",
+        label: `${assignment.to_truck_id} took over`,
+        detail: `${assignment.from_truck_id} -> ${assignment.to_truck_id}, ${assignment.station_id}`,
+        kind: "takeover",
     }));
     return [...closures, ...reroutes, ...reassignments].sort((a, b) => a.minute - b.minute);
 }
 
-function statDescriptor(value, unit, label) {
-    return (
-        <div>
-            <dt>{label}</dt>
-            <dd>{value}{unit && <span> {unit}</span>}</dd>
-        </div>
-    );
+function formatEdgeChain(edges) {
+    if (!edges.length) {
+        return "At station";
+    }
+    if (edges.length <= 2) {
+        return edges.join(", ");
+    }
+    return `${edges[0]} ... ${edges[edges.length - 1]}`;
 }
 
-function TruckRoute({ truck, route }) {
+function RouteTable({ truck, route, minute }) {
     if (!truck.visits.length) {
-        return <p className="empty route-empty">Остановок нет.</p>;
+        return (
+            <div className="rt-route-empty">
+                {truck.failure ? (
+                    <div className="rt-inline-alert" role="alert">
+                        <AlertIcon />
+                        <span>{truck.failure}</span>
+                    </div>
+                ) : (
+                    <p className="rt-empty">No stops assigned.</p>
+                )}
+            </div>
+        );
     }
 
     let firstMovement = 0;
+    const rows = truck.visits.map((visit, index) => {
+        const edges = route.stops[index]?.edge_ids ?? [];
+        const movements = truck.movements.slice(firstMovement, firstMovement + edges.length);
+        const drivingTime = movements.reduce(
+            (time, movement) => time + (movement.arrive_minute - movement.depart_minute),
+            0,
+        );
+        firstMovement += edges.length;
+        return { visit, edges, drivingTime };
+    });
+
     return (
-        <div className="route-itinerary">
-            <p className="itinerary-label">Итоговый маршрут симуляции</p>
-            <ol className="route-stops" aria-label="Последовательность остановок">
-                {truck.visits.map((visit, index) => {
-                    const edges = route.stops[index].edge_ids;
-                    const movements = truck.movements.slice(firstMovement, firstMovement + edges.length);
-                    const drivingTime = movements.reduce((time, movement) => time + movement.arrive_minute - movement.depart_minute, 0);
-                    firstMovement += edges.length;
-                    return (
-                        <li key={index}>
-                            <div>
-                                <strong>{visit.station_id}</strong>
-                                <span>{visit.pickup > 0 ? "+" + visit.pickup : "−" + visit.drop} · {number.format(visit.at_minute)} мин</span>
-                            </div>
-                            {edges.length > 0 && <p>{edges.join(" → ")} · {number.format(drivingTime)} мин в пути</p>}
-                        </li>
-                    );
-                })}
-            </ol>
+        <div className="rt-route-wrap">
+            {truck.failure && (
+                <div className="rt-inline-alert" role="alert">
+                    <AlertIcon />
+                    <span>{truck.failure}</span>
+                </div>
+            )}
+            <div className="rt-table-scroll">
+                <table className="rt-table">
+                    <thead>
+                        <tr>
+                            <th>Stop</th>
+                            <th>Load</th>
+                            <th>{`${truck.truck_id} route`}</th>
+                            <th className="rt-num">Min</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {rows.map(({ visit, edges, drivingTime }, index) => {
+                            const visited = visit.at_minute <= minute + 1e-6;
+                            const isPickup = visit.pickup > 0;
+                            return (
+                                <tr key={`${visit.station_id}-${index}`} className={visited ? "rt-row-visited" : undefined}>
+                                    <th>
+                                        <code className="rt-code">{visit.station_id}</code>
+                                    </th>
+                                    <td className={isPickup ? "rt-delta-pos" : "rt-delta-neg"}>
+                                        {isPickup ? `+${visit.pickup}` : `-${visit.drop}`}
+                                    </td>
+                                    <td title={edges.length ? `${edges.join(" -> ")} (${formatNum.format(drivingTime)} min)` : "At station"}>
+                                        <span className="rt-mono-cell">{formatEdgeChain(edges)}</span>
+                                    </td>
+                                    <td className="rt-num">{formatNum.format(visit.at_minute)}</td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
+            </div>
         </div>
     );
 }
@@ -112,12 +238,20 @@ export function App() {
     const [playing, setPlaying] = useState(false);
     const [speed, setSpeed] = useState(1);
     const [selectedRoad, setSelectedRoad] = useState("");
+    const [selectedTruck, setSelectedTruck] = useState("");
     const [interventions, setInterventions] = useState([]);
     const [busy, setBusy] = useState(true);
     const [error, setError] = useState("");
     const activeRequest = useRef(null);
     const retryAction = useRef(null);
-    const duration = playback ? Math.max(playback.result.makespan_minutes, ...playback.result.closures.map((closure) => closure.at_minute), 1) : 1;
+
+    const duration = playback
+        ? Math.max(
+              playback.result.makespan_minutes,
+              ...playback.result.closures.map((closure) => closure.at_minute),
+              1,
+          )
+        : 1;
 
     async function simulate(id, closures = [], preserveTime = false) {
         activeRequest.current?.abort();
@@ -139,6 +273,9 @@ export function App() {
             setInterventions(closures);
             if (!preserveTime) {
                 setMinute(0);
+                setSelectedRoad("");
+                setSelectedTruck(data.result.trucks[0]?.truck_id ?? "");
+            } else {
                 setSelectedRoad("");
             }
         } catch (problem) {
@@ -183,7 +320,7 @@ export function App() {
         let last = performance.now();
         let animation;
         function tick(now) {
-            const delta = (now - last) * speed / 1000;
+            const delta = ((now - last) * speed) / 1000;
             last = now;
             setMinute((time) => Math.min(duration, time + delta));
             animation = requestAnimationFrame(tick);
@@ -198,29 +335,65 @@ export function App() {
         }
     }, [minute, duration]);
 
-    const current = useMemo(() => playback ? playbackState(playback.scenario, playback.result, minute) : null, [playback, minute]);
-    const events = useMemo(() => playback ? eventLog(playback.result) : [], [playback]);
+    const current = useMemo(
+        () => (playback ? playbackState(playback.scenario, playback.result, minute) : null),
+        [playback, minute],
+    );
+    const events = useMemo(() => (playback ? eventLog(playback.result) : []), [playback]);
+    const visibleEvents = useMemo(
+        () => events.filter((event) => event.minute <= minute + 1e-6),
+        [events, minute],
+    );
+
     const roads = useMemo(() => {
         const byEndpoints = new Map();
         for (const edge of playback?.scenario.edges ?? []) {
-            const key = [edge.from, edge.to].sort().join(" ↔ ");
+            const key = [edge.from, edge.to].sort().join(" - ");
             if (!byEndpoints.has(key)) {
                 byEndpoints.set(key, { label: key, id: edge.id, edges: [] });
             }
             byEndpoints.get(key).edges.push(edge.id);
         }
-        return [...byEndpoints.values()].sort((first, second) => first.label.localeCompare(second.label, undefined, { numeric: true }));
+        return [...byEndpoints.values()].sort((first, second) =>
+            first.label.localeCompare(second.label, undefined, { numeric: true }),
+        );
     }, [playback]);
 
-    const reachedEnd = minute >= duration;
-    const road = roads.find((candidate) => candidate.id === selectedRoad);
-    const canClose = road && !road.edges.some((id) => current.closed.has(id)) && minute < playback.scenario.deadline_minutes;
+    const reachedEnd = minute >= duration - 1e-6;
+    const road = roads.find((candidate) => candidate.id === selectedRoad || candidate.edges.includes(selectedRoad));
+    const canClose = Boolean(
+        road &&
+            current &&
+            !road.edges.some((id) => current.closed.has(id)) &&
+            minute < playback.scenario.deadline_minutes,
+    );
 
-    function selectScenario(event) {
-        simulate(event.target.value);
+    const activeTruckIndex = playback
+        ? Math.max(
+              0,
+              playback.result.trucks.findIndex((truck) => truck.truck_id === selectedTruck),
+          )
+        : 0;
+    const activeTruck = playback?.result.trucks[activeTruckIndex] ?? null;
+    const activeRoute = playback?.result.solution.routes[activeTruckIndex] ?? null;
+    const pct = Math.min(100, (minute / duration) * 100);
+    const closureMarkers = useMemo(() => {
+        if (!playback) {
+            return [];
+        }
+        const unique = [...new Set(playback.result.closures.map((c) => c.at_minute))];
+        return unique.map((at) => ({ at, pct: Math.min(100, (at / duration) * 100) }));
+    }, [playback, duration]);
+
+    function handleSelectRoad(edgeId) {
+        const match = roads.find((candidate) => candidate.id === edgeId || candidate.edges.includes(edgeId));
+        setSelectedRoad(match ? match.id : "");
     }
 
     function closeRoad() {
+        if (!road) {
+            return;
+        }
         simulate(scenarioId, [...interventions, { at_minute: minute, edge_id: road.id }], true);
     }
 
@@ -228,145 +401,355 @@ export function App() {
         if (reachedEnd) {
             setMinute(0);
         }
-        setPlaying(!playing);
+        setPlaying((active) => !active);
     }
 
+    const failingTrucks = playback ? playback.result.trucks.filter((truck) => truck.failure) : [];
+
     return (
-        <main className="workspace">
-            <header className="app-header">
-                <h1>Перераспределение самокатов</h1>
-                <label className="scenario-picker">
-                    <span id="scenario-label">Сценарий</span>
-                    <select aria-labelledby="scenario-label" value={scenarioId} disabled={!scenarios.length || busy} onChange={selectScenario}>
-                        {!scenarioId && <option value="">Выберите сценарий</option>}
+        <main className="rt-app">
+            <header className="rt-topbar">
+                <div className="rt-brand">
+                    <h1 className="rt-title">Scooter rebalancing</h1>
+                    {playback && (
+                        <span className="rt-pill">
+                            {`${periodNames[playback.scenario.period] ?? playback.scenario.period}, ${plural(playback.scenario.trucks.length, "van")}`}
+                        </span>
+                    )}
+                </div>
+                <label className="rt-picker">
+                    <span className="rt-sr-only">Scenario</span>
+                    <select
+                        className="rt-select"
+                        aria-label="Scenario"
+                        value={scenarioId}
+                        disabled={!scenarios.length || busy}
+                        onChange={(event) => simulate(event.target.value)}
+                    >
+                        {!scenarioId && <option value="">Select scenario</option>}
                         {scenarioGroups.map(([group, prefix]) => (
                             <optgroup key={prefix} label={group}>
-                                {scenarios.filter((id) => id.startsWith(prefix)).map((id) => <option value={id} key={id}>{id}</option>)}
+                                {scenarios
+                                    .filter((id) => id.startsWith(prefix))
+                                    .map((id) => (
+                                        <option value={id} key={id}>
+                                            {id}
+                                        </option>
+                                    ))}
                             </optgroup>
                         ))}
                     </select>
                 </label>
             </header>
+
             {error && (
-                <div className="notice">
-                    <p role="alert">{error}</p>
-                    <button className="text-button" type="button" onClick={() => retryAction.current?.()}>Повторить запрос</button>
+                <div className="rt-notice" role="alert">
+                    <div className="rt-notice-body">
+                        <AlertIcon />
+                        <span>{error}</span>
+                    </div>
+                    <button type="button" className="rt-btn rt-btn-ghost" onClick={() => retryAction.current?.()}>
+                        Retry
+                    </button>
                 </div>
             )}
-            {busy && !playback && <p className="loading" role="status">Загружаем сценарий…</p>}
-            {playback && (
-                <div className="dashboard" aria-busy={busy}>
-                    <section className="map-panel" aria-label="Карта и управление симуляцией">
-                        <dl className="metrics">
-                            {statDescriptor(number.format(current.distance), "км", "Пробег к этому моменту")}
-                            {statDescriptor(number.format(playback.result.makespan_minutes), "мин", "Время выполнения")}
-                            {statDescriptor(number.format(current.remaining), null, "Осталось доставить")}
-                        </dl>
-                        <div className="map">
-                            <div className="map-heading">
-                                <h2>Карта маршрутов</h2>
-                                <span>{periodNames[playback.scenario.period]} · {playback.scenario.trucks.length} фургона</span>
-                            </div>
-                            <ScenarioMap scenario={playback.scenario} result={playback.result} minute={minute}
-                                stock={current.stock} closed={current.closed} selection={selectedRoad} />
-                            <div className="legend" aria-label="Обозначения">
-                                <span><i className="legend-dot surplus" />Избыток</span>
-                                <span><i className="legend-dot deficit" />Дефицит</span>
-                                <span><i className="legend-road" />Перекрытие</span>
-                            </div>
-                        </div>
-                        <div className="controls">
-                            <button className="primary" type="button" onClick={togglePlayback} disabled={busy}>
-                                {playing ? "Пауза" : reachedEnd ? "Повторить" : "Запустить"}
-                            </button>
-                            <label className="timeline">
-                                <span><span id="timeline-label">Время</span> <b>{number.format(minute)} / {number.format(duration)} мин</b></span>
-                                <input aria-labelledby="timeline-label" type="range" min="0" max={duration} step="any" value={minute}
-                                    disabled={busy}
-                                    onChange={(event) => {
-                                        setPlaying(false);
-                                        setMinute(Number(event.target.value));
-                                    }} />
-                            </label>
-                            <label className="speed">
-                                <span id="speed-label">Скорость</span>
-                                <select aria-labelledby="speed-label" value={speed} onChange={(event) => setSpeed(Number(event.target.value))}>
-                                    <option value="1">1×</option>
-                                    <option value="4">4×</option>
-                                    <option value="10">10×</option>
-                                </select>
-                            </label>
-                        </div>
-                    </section>
-                    <aside className="side">
-                        <section aria-labelledby="closure-heading">
-                            <h2 id="closure-heading">Перекрытие дороги</h2>
-                            <label className="road-picker">
-                                <span id="road-label">Участок</span>
-                                <select aria-labelledby="road-label" value={selectedRoad} disabled={busy} onChange={(event) => setSelectedRoad(event.target.value)}>
-                                    <option value="">Выберите дорогу</option>
-                                    {roads.map((candidate) => (
-                                        <option key={candidate.id} value={candidate.id} disabled={candidate.edges.some((id) => current.closed.has(id))}>
-                                            {candidate.label}
-                                        </option>
-                                    ))}
-                                </select>
-                            </label>
-                            <div className="closure-actions">
-                                <button type="button" className="secondary" disabled={!canClose || busy} onClick={closeRoad}>Перекрыть</button>
-                                {interventions.length > 0 && (
-                                    <button type="button" className="text-button" disabled={busy} onClick={() => simulate(scenarioId)}>
-                                        Сбросить
-                                    </button>
+
+            {busy && !playback && (
+                <div className="rt-card rt-loading" role="status">
+                    Loading scenario...
+                </div>
+            )}
+
+            {playback && current && (
+                <>
+                    <section className="rt-kpi-grid" aria-label="Simulation metrics">
+                        <div className={`rt-card rt-kpi-card ${playback.result.complete ? "rt-kpi-accent" : "rt-kpi-error"}`}>
+                            <span className="rt-kpi-title">Total distance</span>
+                            <div className="rt-kpi-row">
+                                <span className="rt-kpi-value">{`${formatNum.format(current.distance)} km`}</span>
+                                {!reachedEnd && (
+                                    <span className="rt-kpi-sub">{`final ${formatNum.format(playback.result.distance_km)} km`}</span>
                                 )}
                             </div>
-                        </section>
-                        <section aria-labelledby="trucks-heading">
-                            <h2 id="trucks-heading">Фургоны</h2>
-                            <ul className="truck-list">
-                                {playback.result.trucks.map((truck, index) => {
-                                    const visit = truck.visits.findLast((stop) => stop.at_minute <= minute);
-                                    const moving = truck.movements.some((movement) => movement.depart_minute <= minute && movement.arrive_minute > minute);
-                                    const route = playback.result.solution.routes[index];
-                                    return (
-                                        <li key={truck.truck_id}>
-                                            <details className="truck-route">
-                                                <summary className="truck-summary">
-                                                    <span><i style={{ backgroundColor: truckColors[index] }} />{truck.truck_id}</span>
-                                                    <span>{moving ? "В пути" : "Стоит"}</span>
-                                                    <span className="load">{visit?.load_after ?? 0} / {playback.scenario.trucks.find((item) => item.id === truck.truck_id).capacity}</span>
-                                                    <span className="chevron" aria-hidden="true" />
-                                                </summary>
-                                                <TruckRoute truck={truck} route={route} />
-                                            </details>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </section>
-                        <section aria-labelledby="events-heading">
-                            <h2 id="events-heading">События</h2>
-                            {events.filter((event) => event.minute <= minute).length === 0 ? (
-                                <p className="empty">Событий пока нет.</p>
-                            ) : (
-                                <ol className="events">
-                                    {events.filter((event) => event.minute <= minute).map((event, index) => (
-                                        <li className={event.kind} key={index}>
-                                            <time>{number.format(event.minute)} мин</time>
-                                            <strong>{event.label}</strong>
-                                            <span>{event.detail}</span>
-                                        </li>
+                        </div>
+                        <div className="rt-card rt-kpi-card">
+                            <span className="rt-kpi-title">Makespan</span>
+                            <div className="rt-kpi-row">
+                                <span className="rt-kpi-value">{`${formatNum.format(playback.result.makespan_minutes)} min`}</span>
+                                <span className="rt-kpi-sub">{`deadline ${playback.scenario.deadline_minutes} min`}</span>
+                            </div>
+                        </div>
+                        <div className="rt-card rt-kpi-card">
+                            <span className="rt-kpi-title">Remaining</span>
+                            <div className="rt-kpi-row">
+                                <span className={`rt-kpi-value ${current.remaining === 0 ? "rt-value-done" : ""}`}>
+                                    {`${current.remaining} left`}
+                                </span>
+                                <span className={`rt-kpi-sub ${!playback.result.complete ? "rt-sub-error" : current.remaining === 0 ? "rt-value-done" : ""}`}>
+                                    {!playback.result.complete
+                                        ? `${playback.result.unmet_target} undelivered`
+                                        : current.remaining === 0
+                                          ? "All balanced"
+                                          : "In progress"}
+                                </span>
+                            </div>
+                        </div>
+                    </section>
+
+                    <div className="rt-workspace" aria-busy={busy}>
+                        <section className="rt-card rt-card-bleed rt-map-card" aria-label="Route map and playback">
+                            <div className="rt-card-head">
+                                <code className="rt-code">{playback.scenario.id}</code>
+                                <div className="rt-legend" aria-label="Map legend">
+                                    <span>
+                                        <i className="rt-legend-ring rt-ring-surplus" />
+                                        Surplus
+                                    </span>
+                                    <span>
+                                        <i className="rt-legend-ring rt-ring-deficit" />
+                                        Deficit
+                                    </span>
+                                    <span>
+                                        <b className="rt-legend-dash" />
+                                        Closed
+                                    </span>
+                                </div>
+                            </div>
+
+                            <div className="rt-map-stage">
+                                <ScenarioMap
+                                    scenario={playback.scenario}
+                                    result={playback.result}
+                                    minute={minute}
+                                    stock={current.stock}
+                                    closed={current.closed}
+                                    selection={road?.id ?? ""}
+                                    onSelectRoad={handleSelectRoad}
+                                />
+                            </div>
+
+                            <div className="rt-playback-foot">
+                                <button
+                                    type="button"
+                                    className={`rt-play-btn ${playing ? "is-playing" : ""}`}
+                                    aria-label={playing ? "Pause simulation" : reachedEnd ? "Replay simulation" : "Play simulation"}
+                                    disabled={busy}
+                                    onClick={togglePlayback}
+                                >
+                                    {playing ? <PauseIcon /> : reachedEnd ? <ReplayIcon /> : <PlayIcon />}
+                                </button>
+
+                                <div className="rt-timeline-col">
+                                    <div className="rt-rail">
+                                        <div className="rt-rail-fill" style={{ width: `${pct}%` }} />
+                                        {closureMarkers.map((marker) => (
+                                            <span
+                                                key={marker.at}
+                                                className="rt-rail-marker"
+                                                style={{ left: `${marker.pct}%` }}
+                                                title={`Road closed at ${formatNum.format(marker.at)} min`}
+                                            />
+                                        ))}
+                                        <input
+                                            type="range"
+                                            className="rt-rail-input"
+                                            aria-label="Simulation minute"
+                                            min="0"
+                                            max={duration}
+                                            step="any"
+                                            value={minute}
+                                            disabled={busy}
+                                            onChange={(event) => {
+                                                setPlaying(false);
+                                                setMinute(Number(event.target.value));
+                                            }}
+                                        />
+                                    </div>
+                                    <div className="rt-timeline-meta">
+                                        <span>{`${formatNum.format(minute)} / ${formatNum.format(duration)} min`}</span>
+                                        <span>{`${formatNum.format(current.distance)} km`}</span>
+                                        <span className={current.remaining === 0 ? "rt-meta-done" : ""}>
+                                            {`${current.remaining} left`}
+                                        </span>
+                                        {playback.result.closures.length > 0 && (
+                                            <span className="rt-meta-closed">
+                                                <BanIcon />
+                                                {playback.result.closures.length === 1
+                                                    ? `closed at ${formatNum.format(playback.result.closures[0].at_minute)} min`
+                                                    : plural(playback.result.closures.length, "closure")}
+                                            </span>
+                                        )}
+                                    </div>
+                                </div>
+
+                                <div className="rt-speed-group" role="group" aria-label="Playback speed">
+                                    {speedOptions.map((option) => (
+                                        <button
+                                            key={option}
+                                            type="button"
+                                            className={`rt-speed-btn ${speed === option ? "is-active" : ""}`}
+                                            onClick={() => setSpeed(option)}
+                                        >
+                                            {`${option}x`}
+                                        </button>
                                     ))}
-                                </ol>
-                            )}
+                                </div>
+                            </div>
                         </section>
-                        {reachedEnd && (
-                            <p className={`outcome ${playback.result.complete ? "done" : "incomplete"}`} role="status">
-                                {playback.result.complete ? "Все парковки получили нужное количество самокатов." : "Часть самокатов осталась недоставленной."}
-                            </p>
-                        )}
-                    </aside>
-                </div>
+
+                        <aside className="rt-side">
+                            <section className="rt-card rt-card-bleed" aria-labelledby="closure-heading">
+                                <div className="rt-card-head">
+                                    <h2 id="closure-heading" className="rt-card-title">Road closure</h2>
+                                    <span className="rt-mono-tag">{`at ${formatNum.format(minute)} min`}</span>
+                                </div>
+                                <div className="rt-closure-body">
+                                    <div className="rt-closure-row">
+                                        <select
+                                            className="rt-select rt-select-grow"
+                                            aria-label="Road segment"
+                                            value={road?.id ?? ""}
+                                            disabled={busy}
+                                            onChange={(event) => setSelectedRoad(event.target.value)}
+                                        >
+                                            <option value="">Select road or click map</option>
+                                            {roads.map((candidate) => (
+                                                <option
+                                                    key={candidate.id}
+                                                    value={candidate.id}
+                                                    disabled={candidate.edges.some((id) => current.closed.has(id))}
+                                                >
+                                                    {candidate.label}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <button
+                                            type="button"
+                                            className="rt-btn rt-btn-primary"
+                                            disabled={!canClose || busy}
+                                            onClick={closeRoad}
+                                        >
+                                            Block
+                                        </button>
+                                    </div>
+                                    <div className="rt-closure-foot">
+                                        <span className="rt-hint">
+                                            {minute >= playback.scenario.deadline_minutes
+                                                ? "Move timeline before deadline to block a road."
+                                                : "Blocks both directions at the active timestamp."}
+                                        </span>
+                                        {interventions.length > 0 && (
+                                            <button
+                                                type="button"
+                                                className="rt-btn rt-btn-ghost rt-btn-sm"
+                                                disabled={busy}
+                                                onClick={() => simulate(scenarioId)}
+                                            >
+                                                Reset
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </section>
+
+                            <section className="rt-card rt-card-bleed" aria-labelledby="allocation-heading">
+                                <div className="rt-card-head">
+                                    <h2 id="allocation-heading" className="rt-card-title">Allocation</h2>
+                                    <span className="rt-mono-tag">
+                                        {`${formatNum.format(playback.result.distance_km)} km, ${formatNum.format(playback.result.makespan_minutes)} min`}
+                                    </span>
+                                </div>
+                                <div
+                                    className={`rt-van-tabs ${playback.result.trucks.length > 3 ? "is-dense" : ""}`}
+                                    role="tablist"
+                                    aria-label="Vans"
+                                    style={{
+                                        gridTemplateColumns:
+                                            playback.result.trucks.length <= 3
+                                                ? `repeat(${playback.result.trucks.length}, minmax(0, 1fr))`
+                                                : undefined,
+                                    }}
+                                >
+                                    {playback.result.trucks.map((truck, index) => {
+                                        const isSelected = index === activeTruckIndex;
+                                        const visit = truck.visits.findLast((stop) => stop.at_minute <= minute);
+                                        const capacity =
+                                            playback.scenario.trucks.find((item) => item.id === truck.truck_id)?.capacity ?? 10;
+                                        const lastMinute = truck.movements.length
+                                            ? truck.movements[truck.movements.length - 1].arrive_minute
+                                            : 0;
+                                        return (
+                                            <button
+                                                key={truck.truck_id}
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={isSelected}
+                                                className={`rt-van-tab ${isSelected ? "is-selected" : ""} ${truck.failure ? "has-failure" : ""}`}
+                                                onClick={() => setSelectedTruck(truck.truck_id)}
+                                            >
+                                                <span className="rt-van-head">
+                                                    <i
+                                                        className="rt-van-dot"
+                                                        style={{ backgroundColor: truckColors[index % truckColors.length] }}
+                                                    />
+                                                    <span>{truck.truck_id}</span>
+                                                    <span className="rt-van-load">{`${visit?.load_after ?? 0}/${capacity}`}</span>
+                                                </span>
+                                                <span className="rt-van-sub">
+                                                    {truck.failure
+                                                        ? "Blocked"
+                                                        : `${plural(truck.visits.length, "stop")}, ${formatNum.format(lastMinute)}m`}
+                                                </span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                {activeTruck && activeRoute && (
+                                    <RouteTable truck={activeTruck} route={activeRoute} minute={minute} />
+                                )}
+                            </section>
+
+                            <section className="rt-card rt-card-bleed" aria-labelledby="events-heading">
+                                <div className="rt-card-head">
+                                    <h2 id="events-heading" className="rt-card-title">Events</h2>
+                                    <span className="rt-mono-tag">{visibleEvents.length}</span>
+                                </div>
+                                <div className="rt-events-body">
+                                    {visibleEvents.length === 0 ? (
+                                        <p className="rt-empty">No events at this timestamp.</p>
+                                    ) : (
+                                        <ol className="rt-events">
+                                            {visibleEvents.map((event, index) => (
+                                                <li key={index} className={`rt-event rt-event-${event.kind}`}>
+                                                    <div className="rt-event-top">
+                                                        <strong>{event.label}</strong>
+                                                        <time>{`${formatNum.format(event.minute)} min`}</time>
+                                                    </div>
+                                                    <span className="rt-mono-cell">{event.detail}</span>
+                                                </li>
+                                            ))}
+                                        </ol>
+                                    )}
+                                </div>
+                                {reachedEnd && (
+                                    <div
+                                        className={`rt-outcome ${playback.result.complete ? "is-done" : "is-incomplete"}`}
+                                        role="status"
+                                    >
+                                        {playback.result.complete ? <CheckIcon /> : <AlertIcon />}
+                                        <span>
+                                            {playback.result.complete
+                                                ? "All stations balanced within deadline."
+                                                : failingTrucks.length > 0
+                                                  ? `${plural(playback.result.unmet_target, "scooter")} undelivered (${failingTrucks[0].truck_id}: ${failingTrucks[0].failure}).`
+                                                  : `${plural(playback.result.unmet_target, "scooter")} undelivered.`}
+                                        </span>
+                                    </div>
+                                )}
+                            </section>
+                        </aside>
+                    </div>
+                </>
             )}
         </main>
     );

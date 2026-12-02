@@ -151,6 +151,94 @@ class SolverRegressions(unittest.TestCase):
             finally:
                 server.terminate()
 
+    def test_single_transfer_selects_shorter_distance_van(self):
+        scenario = {
+            "id": "single_transfer_km",
+            "period": "morning",
+            "deadline_minutes": 60,
+            "nodes": [{"id": name} for name in ("A", "B", "S", "D")],
+            "edges": [
+                road("A", "S", 10, 4),
+                road("B", "S", 1, 4.4),
+                road("S", "D", 1, 2),
+            ],
+            "stations": [
+                {"id": "s", "node_id": "S", "available": 10, "target": 0},
+                {"id": "d", "node_id": "D", "available": 140, "target": 150},
+            ],
+            "trucks": [
+                {"id": "v0", "start_node_id": "A", "capacity": 10, "initial_load": 0},
+                {"id": "v1", "start_node_id": "B", "capacity": 10, "initial_load": 0},
+            ],
+            "events": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scenario.json"
+            path.write_text(json.dumps(scenario), encoding="utf-8")
+            output = cli("simulate", path)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        result = json.loads(output.stdout)
+        self.assertTrue(result["complete"])
+        self.assertAlmostEqual(result["distance_km"], 2.0)
+
+    def test_heterogeneous_van_capacities_use_full_capacity_safely(self):
+        scenario = {
+            "id": "heterogeneous_capacity",
+            "period": "morning",
+            "deadline_minutes": 60,
+            "nodes": [{"id": name} for name in ("A", "B")],
+            "edges": [road("A", "B", 2, 3), road("B", "A", 2, 3)],
+            "stations": [
+                {"id": "s", "node_id": "A", "available": 14, "target": 0},
+                {"id": "d", "node_id": "B", "available": 136, "target": 150},
+            ],
+            "trucks": [
+                {"id": "v0", "start_node_id": "A", "capacity": 4, "initial_load": 0},
+                {"id": "v1", "start_node_id": "A", "capacity": 10, "initial_load": 0},
+            ],
+            "events": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scenario.json"
+            path.write_text(json.dumps(scenario), encoding="utf-8")
+            output = cli("simulate", path)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        result = json.loads(output.stdout)
+        self.assertTrue(result["complete"])
+        self.assertAlmostEqual(result["distance_km"], 4.0)
+        self.assertAlmostEqual(result["makespan_minutes"], 3.0)
+
+    def test_astar_tie_breaks_equal_time_paths_despite_float_rounding(self):
+        scenario = {
+            "id": "float_tie_break",
+            "period": "evening",
+            "deadline_minutes": 60,
+            "nodes": [{"id": name} for name in ("N0", "N1", "N2", "N3", "N4")],
+            "edges": [
+                road("N0", "N1", 0.73, 2.52),
+                road("N1", "N2", 0.91, 2.75),
+                road("N2", "N4", 0.79, 2.21),
+                road("N1", "N3", 0.83, 2.97),
+                road("N3", "N4", 0.67, 1.99),
+            ],
+            "stations": [
+                {"id": "s", "node_id": "N0", "available": 5, "target": 0},
+                {"id": "d", "node_id": "N4", "available": 145, "target": 150},
+            ],
+            "trucks": [
+                {"id": "v0", "start_node_id": "N0", "capacity": 10, "initial_load": 0},
+            ],
+            "events": [],
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scenario.json"
+            path.write_text(json.dumps(scenario), encoding="utf-8")
+            output = cli("simulate", path)
+        self.assertEqual(output.returncode, 0, output.stderr)
+        result = json.loads(output.stdout)
+        self.assertTrue(result["complete"])
+        self.assertAlmostEqual(result["distance_km"], 2.23)
+
 
 if __name__ == "__main__":
     unittest.main()

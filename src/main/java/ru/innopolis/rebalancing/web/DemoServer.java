@@ -129,6 +129,7 @@ public final class DemoServer {
                 case "css" -> "text/css; charset=utf-8";
                 case "js" -> "text/javascript; charset=utf-8";
                 case "svg" -> "image/svg+xml";
+                case "woff2" -> "font/woff2";
                 default -> "application/octet-stream";
             };
             exchange.getResponseHeaders().set("Content-Type", contentType);

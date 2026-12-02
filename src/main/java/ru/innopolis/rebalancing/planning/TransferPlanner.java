@@ -36,7 +36,7 @@ public final class TransferPlanner {
 
     public List<List<Transfer>> plan() {
         List<List<Integer>> greedyPlan = buildGreedyPlan();
-        if (transfers.size() < 2) {
+        if (transfers.isEmpty() || transfers.size() + trucks.size() <= 2) {
             return greedyPlan.stream()
                     .map(route -> route.stream().map(transfers::get).toList())
                     .toList();
@@ -53,7 +53,6 @@ public final class TransferPlanner {
         List<List<Integer>> routes = new ArrayList<>(trucks.size());
         String[] positions = new String[trucks.size()];
         double[] times = new double[trucks.size()];
-        int commonCapacity = trucks.stream().mapToInt(Truck::capacity).min().orElseThrow();
         for (int index = 0; index < trucks.size(); index++) {
             routes.add(new ArrayList<>());
             positions[index] = trucks.get(index).startNodeId();
@@ -65,7 +64,7 @@ public final class TransferPlanner {
                 .toList();
         for (Station destination : destinations) {
             while (balance.get(destination.id()) < 0) {
-                Choice choice = chooseTransfer(destination, balance, positions, times, commonCapacity);
+                Choice choice = chooseTransfer(destination, balance, positions, times);
                 if (choice == null) {
                     break;
                 }
@@ -83,12 +82,11 @@ public final class TransferPlanner {
     private Choice chooseTransfer(Station destination,
                                   Map<String, Integer> balance,
                                   String[] positions,
-                                  double[] times,
-                                  int capacity) {
+                                  double[] times) {
         Choice best = null;
         for (Station source : scenario.stations()) {
-            int amount = Math.min(capacity, Math.min(balance.get(source.id()), -balance.get(destination.id())));
-            if (amount <= 0) {
+            int available = Math.min(balance.get(source.id()), -balance.get(destination.id()));
+            if (available <= 0) {
                 continue;
             }
             Path delivery = graph.fastestPath(source.nodeId(), destination.nodeId());
@@ -96,6 +94,10 @@ public final class TransferPlanner {
                 continue;
             }
             for (int truck = 0; truck < trucks.size(); truck++) {
+                int amount = Math.min(trucks.get(truck).capacity(), available);
+                if (amount <= 0) {
+                    continue;
+                }
                 Path approach = graph.fastestPath(positions[truck], source.nodeId());
                 if (approach == null) {
                     continue;
@@ -167,6 +169,9 @@ public final class TransferPlanner {
                 continue;
             }
             Transfer job = transfers.get(transfer);
+            if (job.count() > trucks.get(truck).capacity()) {
+                return new Score(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY);
+            }
             Path pickup = graph.fastestPath(position, job.source().nodeId());
             Path delivery = graph.fastestPath(job.source().nodeId(), job.destination().nodeId());
             if (pickup == null || delivery == null) {

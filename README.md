@@ -13,7 +13,7 @@ npm --prefix frontend run build
 java -jar target/rebalancing.jar serve
 ```
 
-Open **http://127.0.0.1:8080**. For a quick demonstration, start with `edge_closure_detour`. At minute one, road X-D closes. Van v0 finishes its current leg to X and continues through C. In the "Vans" panel, expand v0 to see its stops, the actual road sequence, and traversal times. You can also add a manual road closure at a chosen timestamp.
+Open **http://127.0.0.1:8080**. For a quick demonstration, start with `edge_closure_detour`. At minute one, road X-D closes. Van v0 finishes its current leg to X and continues through C. In the "Allocation" panel, select a van to inspect its stops, road sequence, and arrival times. You can also click any road on the map or pick it in "Road closure" to block it at the active timestamp.
 
 ## Shared evaluator format
 

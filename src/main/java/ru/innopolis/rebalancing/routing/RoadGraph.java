@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
+import static ru.innopolis.rebalancing.model.Scenario.MINUTE_TOLERANCE;
+
 public final class RoadGraph {
     private final Map<String, Integer> nodeIndexes = new HashMap<>();
     private final Map<String, Link> links = new HashMap<>();
@@ -128,7 +130,8 @@ public final class RoadGraph {
         int next = link.to();
         double distance = distances[link.from()] + link.edge().distanceKm();
         double time = minutes[link.from()] + link.minutes();
-        if (time < minutes[next] || time == minutes[next] && distance < distances[next]) {
+        if (time < minutes[next] - MINUTE_TOLERANCE
+                || Math.abs(time - minutes[next]) <= MINUTE_TOLERANCE && distance < distances[next]) {
             distances[next] = distance;
             minutes[next] = time;
             parents[next] = link;
