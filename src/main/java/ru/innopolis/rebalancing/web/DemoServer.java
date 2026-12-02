@@ -98,6 +98,9 @@ public final class DemoServer {
         if (closure == null || closure.edgeId() == null) {
             throw new IllegalArgumentException("Expected a road ID");
         }
+        if (closure.atMinute() == null || !closure.atMinute().isNumber()) {
+            throw new IllegalArgumentException("Expected a numeric closure time");
+        }
         Edge selected = scenario.edges().stream()
                 .filter(edge -> edge.id().equals(closure.edgeId()))
                 .findFirst()
@@ -107,7 +110,7 @@ public final class DemoServer {
                         || edge.from().equals(selected.to()) && edge.to().equals(selected.from()))
                 .map(Edge::id)
                 .toList();
-        return new Closure(closure.atMinute(), directions);
+        return new Closure(closure.atMinute().doubleValue(), directions);
     }
 
     private void staticFile(HttpExchange exchange) throws IOException {
@@ -156,7 +159,7 @@ public final class DemoServer {
     private record SimulationRequest(String scenarioId, List<ManualClosure> closures) {
     }
 
-    private record ManualClosure(double atMinute, String edgeId) {
+    private record ManualClosure(JsonNode atMinute, String edgeId) {
     }
 
     private record Playback(Scenario scenario, SimulationResult result) {

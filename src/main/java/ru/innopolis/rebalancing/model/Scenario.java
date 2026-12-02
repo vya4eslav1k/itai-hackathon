@@ -12,6 +12,12 @@ public record Scenario(String id,
                        List<Station> stations,
                        List<Truck> trucks,
                        List<Closure> events) {
+    public static final double MINUTE_TOLERANCE = 1e-9;
+
+    public boolean withinDeadline(double minute) {
+        return minute <= deadlineMinutes + MINUTE_TOLERANCE;
+    }
+
     public record Node(String id, Double xKm, Double yKm) {
         public double distanceTo(Node other) {
             if (xKm == null || yKm == null || other.xKm == null || other.yKm == null) {

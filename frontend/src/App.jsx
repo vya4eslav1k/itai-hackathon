@@ -56,7 +56,13 @@ function eventLog(result) {
         detail: reroute.new_edge_ids.join(" → ") || reroute.node_id,
         kind: "reroute",
     }));
-    return [...closures, ...reroutes].sort((a, b) => a.minute - b.minute);
+    const reassignments = (result.reassignments ?? []).map((assignment) => ({
+        minute: assignment.at_minute,
+        label: assignment.to_truck_id + " принял перевозку",
+        detail: assignment.from_truck_id + " → " + assignment.to_truck_id + " · " + assignment.station_id,
+        kind: "reroute",
+    }));
+    return [...closures, ...reroutes, ...reassignments].sort((a, b) => a.minute - b.minute);
 }
 
 function statDescriptor(value, unit, label) {
@@ -73,22 +79,28 @@ function TruckRoute({ truck, route }) {
         return <p className="empty route-empty">Остановок нет.</p>;
     }
 
+    let firstMovement = 0;
     return (
-        <ol className="route-stops" aria-label="Последовательность остановок">
-            {truck.visits.map((visit, index) => {
-                const edges = route.stops[index].edge_ids;
-                const drivingTime = visit.at_minute - (truck.visits[index - 1]?.at_minute ?? 0);
-                return (
-                    <li key={index}>
-                        <div>
-                            <strong>{visit.station_id}</strong>
-                            <span>{visit.pickup > 0 ? "+" + visit.pickup : "−" + visit.drop} · {number.format(visit.at_minute)} мин</span>
-                        </div>
-                        {edges.length > 0 && <p>{edges.join(" → ")} · {number.format(drivingTime)} мин в пути</p>}
-                    </li>
-                );
-            })}
-        </ol>
+        <div className="route-itinerary">
+            <p className="itinerary-label">Итоговый маршрут симуляции</p>
+            <ol className="route-stops" aria-label="Последовательность остановок">
+                {truck.visits.map((visit, index) => {
+                    const edges = route.stops[index].edge_ids;
+                    const movements = truck.movements.slice(firstMovement, firstMovement + edges.length);
+                    const drivingTime = movements.reduce((time, movement) => time + movement.arrive_minute - movement.depart_minute, 0);
+                    firstMovement += edges.length;
+                    return (
+                        <li key={index}>
+                            <div>
+                                <strong>{visit.station_id}</strong>
+                                <span>{visit.pickup > 0 ? "+" + visit.pickup : "−" + visit.drop} · {number.format(visit.at_minute)} мин</span>
+                            </div>
+                            {edges.length > 0 && <p>{edges.join(" → ")} · {number.format(drivingTime)} мин в пути</p>}
+                        </li>
+                    );
+                })}
+            </ol>
+        </div>
     );
 }
 
@@ -104,12 +116,14 @@ export function App() {
     const [busy, setBusy] = useState(true);
     const [error, setError] = useState("");
     const activeRequest = useRef(null);
+    const retryAction = useRef(null);
     const duration = playback ? Math.max(playback.result.makespan_minutes, ...playback.result.closures.map((closure) => closure.at_minute), 1) : 1;
 
     async function simulate(id, closures = [], preserveTime = false) {
         activeRequest.current?.abort();
         const controller = new AbortController();
         activeRequest.current = controller;
+        retryAction.current = () => simulate(id, closures, preserveTime);
         setPlaying(false);
         setBusy(true);
         setError("");
@@ -138,21 +152,28 @@ export function App() {
         }
     }
 
-    useEffect(() => {
+    async function loadScenarios() {
+        activeRequest.current?.abort();
         const controller = new AbortController();
-        readJson("/api/scenarios", { signal: controller.signal }).then((data) => {
+        activeRequest.current = controller;
+        retryAction.current = loadScenarios;
+        setBusy(true);
+        setError("");
+        try {
+            const data = await readJson("/api/scenarios", { signal: controller.signal });
             setScenarios(data.scenarios);
             simulate(data.default_scenario);
-        }).catch((problem) => {
+        } catch (problem) {
             if (!controller.signal.aborted) {
                 setError(problem.message);
                 setBusy(false);
             }
-        });
-        return () => {
-            controller.abort();
-            activeRequest.current?.abort();
-        };
+        }
+    }
+
+    useEffect(() => {
+        loadScenarios();
+        return () => activeRequest.current?.abort();
     }, []);
 
     useEffect(() => {
@@ -226,7 +247,12 @@ export function App() {
                     </select>
                 </label>
             </header>
-            {error && <p className="notice" role="alert">{error}</p>}
+            {error && (
+                <div className="notice">
+                    <p role="alert">{error}</p>
+                    <button className="text-button" type="button" onClick={() => retryAction.current?.()}>Повторить запрос</button>
+                </div>
+            )}
             {busy && !playback && <p className="loading" role="status">Загружаем сценарий…</p>}
             {playback && (
                 <div className="dashboard" aria-busy={busy}>

@@ -14,7 +14,8 @@ public record SimulationResult(Solution solution,
                                Map<String, Integer> finalStock,
                                List<TruckTrace> trucks,
                                List<Closure> closures,
-                               List<Reroute> reroutes) {
+                               List<Reroute> reroutes,
+                               List<Reassignment> reassignments) {
     public record TruckTrace(String truckId, List<Movement> movements, List<Visit> visits, String failure) {
     }
 
@@ -25,5 +26,8 @@ public record SimulationResult(Solution solution,
     }
 
     public record Reroute(String truckId, String nodeId, double atMinute, List<String> previousEdgeIds, List<String> newEdgeIds) {
+    }
+
+    public record Reassignment(String fromTruckId, String toTruckId, String stationId, double atMinute) {
     }
 }
