@@ -1,0 +1,7 @@
+/git-auth.md
+.DS_Store
+.idea/
+*.iml
+__pycache__/
+.pytest_cache/
+.venv/
