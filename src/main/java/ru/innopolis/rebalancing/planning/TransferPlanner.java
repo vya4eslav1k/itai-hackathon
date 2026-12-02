@@ -118,6 +118,7 @@ public final class TransferPlanner {
         Score initialScore = score(current);
         double timeLimit = Math.min(scenario.deadlineMinutes() * (1 - CLOSURE_RESERVE), initialScore.makespan() * GREEDY_TIME_MULTIPLIER);
         double currentCost = initialScore.cost(timeLimit);
+        boolean bestMeetsDeadline = scenario.withinDeadline(initialScore.makespan());
         double bestCost = currentCost;
         double temperature = Math.max(MIN_INITIAL_TEMPERATURE, initialScore.distance() / transfers.size());
 
@@ -130,13 +131,17 @@ public final class TransferPlanner {
             int left = Math.min(first, second);
             int right = Math.max(first, second);
             reverse(current, left, right);
-            double candidateCost = score(current).cost(timeLimit);
+            Score candidate = score(current);
+            double candidateCost = candidate.cost(timeLimit);
             double delta = candidateCost - currentCost;
             if (Double.isFinite(candidateCost) && (delta <= 0 || random.nextDouble() < Math.exp(-delta / temperature))) {
                 currentCost = candidateCost;
-                if (currentCost < bestCost) {
+                boolean candidateMeetsDeadline = scenario.withinDeadline(candidate.makespan());
+                if (candidateMeetsDeadline && !bestMeetsDeadline
+                        || candidateMeetsDeadline == bestMeetsDeadline && currentCost < bestCost) {
                     best = current.clone();
                     bestCost = currentCost;
+                    bestMeetsDeadline = candidateMeetsDeadline;
                 }
             } else {
                 reverse(current, left, right);

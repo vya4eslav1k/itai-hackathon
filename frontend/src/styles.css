@@ -224,6 +224,7 @@ button:disabled, select:disabled { cursor: default; opacity: .56; }
 .route-stops p, .route-stops span { color: var(--muted); }
 .route-stops p { overflow-wrap: anywhere; margin-top: .15rem; }
 .route-empty { margin: .45rem 0; }
+.itinerary-label { margin-top: .5rem; color: var(--muted); font-size: .73rem; font-weight: 650; }
 .events { display: grid; gap: .75rem; max-height: 13rem; overflow: auto; scrollbar-color: #a7bbd0 transparent; }
 .events li { display: grid; gap: .15rem; font-size: .79rem; }
 .events time { color: var(--muted); font-size: .73rem; font-variant-numeric: tabular-nums; }
@@ -242,6 +243,7 @@ button:disabled, select:disabled { cursor: default; opacity: .56; }
 }
 .outcome.incomplete, .notice { color: #822d28; background: #fff2ef; border-color: #ddaba2; }
 .notice, .loading { margin-bottom: .75rem; padding: .8rem; border: 1px solid var(--line); border-radius: .5rem; }
+.notice { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem 1rem; }
 .loading { background: var(--white); }
 
 @media (max-width: 900px) {

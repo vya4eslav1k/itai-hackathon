@@ -6,7 +6,9 @@ import ru.innopolis.rebalancing.web.DemoServer;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.List;
 
 public final class Main {
@@ -28,14 +30,21 @@ public final class Main {
                 if (args.length < 2 || args.length > ARGUMENTS_WITH_OUTPUT) {
                     throw new IllegalArgumentException("Expected a scenario file and optional output file");
                 }
-                SimulationResult result = run(Path.of(args[1]));
-                if (args[0].equals("solve") && !result.complete()) {
-                    System.err.println("Incomplete route: " + result.unmetTarget() + " scooters undelivered");
+                Path input = Path.of(args[1]);
+                Path destination = args.length == ARGUMENTS_WITH_OUTPUT ? Path.of(args[2]) : null;
+                if (destination != null && Files.exists(destination) && Files.isSameFile(input, destination)) {
+                    throw new IllegalArgumentException("The output file must differ from the input scenario");
+                }
+                SimulationResult result = run(input);
+                boolean solve = args[0].equals("solve");
+                String issue = solve ? benchmarkIssue(result) : null;
+                if (issue != null) {
+                    System.err.println(issue);
                     System.exit(1);
                 }
-                Object output = args[0].equals("solve") ? result.solution() : result;
-                if (args.length == ARGUMENTS_WITH_OUTPUT) {
-                    Json.MAPPER.writerWithDefaultPrettyPrinter().writeValue(Path.of(args[2]).toFile(), output);
+                Object output = solve ? result.solution() : result;
+                if (destination != null) {
+                    Json.MAPPER.writerWithDefaultPrettyPrinter().writeValue(destination.toFile(), output);
                 } else {
                     System.out.println(Json.MAPPER.writerWithDefaultPrettyPrinter().writeValueAsString(output));
                 }
@@ -59,22 +68,45 @@ public final class Main {
 
     private static boolean batch(Path input, Path output) throws IOException {
         Files.createDirectories(output);
+        if (Files.isSameFile(input, output)) {
+            throw new IllegalArgumentException("Use a separate output directory for batch solutions");
+        }
+        List<Path> scenarios;
+        try (var files = Files.list(input)) {
+            scenarios = files.filter(Files::isRegularFile).filter(file -> file.getFileName().toString().endsWith(".json")).sorted().toList();
+        }
+        for (Path path : scenarios) {
+            if (Files.exists(output.resolve(path.getFileName()), LinkOption.NOFOLLOW_LINKS)) {
+                throw new IllegalArgumentException("Use an output directory without previous solutions: " + path.getFileName());
+            }
+        }
         int complete = 0;
         int incomplete = 0;
-        try (var files = Files.list(input)) {
-            for (Path path : files.filter(file -> file.getFileName().toString().endsWith(".json")).sorted().toList()) {
-                SimulationResult result = run(path);
-                if (result.complete()) {
-                    Json.MAPPER.writeValue(output.resolve(path.getFileName()).toFile(), result.solution());
-                    complete++;
-                } else {
-                    incomplete++;
-                    System.err.println("Incomplete scenario " + path.getFileName() + ": unmet " + result.unmetTarget());
+        for (Path path : scenarios) {
+            SimulationResult result = run(path);
+            String issue = benchmarkIssue(result);
+            if (issue == null) {
+                try (var stream = Files.newOutputStream(output.resolve(path.getFileName()), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                    Json.MAPPER.writeValue(stream, result.solution());
                 }
+                complete++;
+            } else {
+                incomplete++;
+                System.err.println(path.getFileName() + ": " + issue);
             }
         }
         System.err.println("Complete: " + complete + ", incomplete: " + incomplete);
         return incomplete == 0;
+    }
+
+    private static String benchmarkIssue(SimulationResult result) {
+        if (!result.complete()) {
+            return "Incomplete route: " + result.unmetTarget() + " scooters undelivered";
+        }
+        if (!result.reassignments().isEmpty()) {
+            return "Use simulate for a reassignment. Benchmark routes cannot encode the delayed dispatch.";
+        }
+        return null;
     }
 
     private static void usage() {

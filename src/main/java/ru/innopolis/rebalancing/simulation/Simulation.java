@@ -12,6 +12,7 @@ import ru.innopolis.rebalancing.routing.RoadGraph;
 import ru.innopolis.rebalancing.routing.RoadGraph.Link;
 import ru.innopolis.rebalancing.routing.RoadGraph.Path;
 import ru.innopolis.rebalancing.simulation.SimulationResult.Movement;
+import ru.innopolis.rebalancing.simulation.SimulationResult.Reassignment;
 import ru.innopolis.rebalancing.simulation.SimulationResult.Reroute;
 import ru.innopolis.rebalancing.simulation.SimulationResult.TruckTrace;
 import ru.innopolis.rebalancing.simulation.SimulationResult.Visit;
@@ -27,14 +28,15 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
 
-public final class Simulation {
-    private static final double EPSILON = 1e-9;
+import static ru.innopolis.rebalancing.model.Scenario.MINUTE_TOLERANCE;
 
+public final class Simulation {
     private final Scenario scenario;
     private final RoadGraph graph;
     private final List<Closure> closures;
     private final Set<String> closed = new HashSet<>();
     private final List<Reroute> reroutes = new ArrayList<>();
+    private final List<Reassignment> reassignments = new ArrayList<>();
     private final List<TruckState> trucks = new ArrayList<>();
     private final Map<String, Integer> stock = new LinkedHashMap<>();
     private final PriorityQueue<Arrival> arrivals = new PriorityQueue<>(Comparator.comparingDouble(Arrival::minute)
@@ -58,7 +60,7 @@ public final class Simulation {
         int nextClosure = 0;
         while (!arrivals.isEmpty()) {
             Arrival arrival = arrivals.peek();
-            if (nextClosure < closures.size() && closures.get(nextClosure).atMinute() <= arrival.minute() + EPSILON) {
+            if (nextClosure < closures.size() && closures.get(nextClosure).atMinute() <= arrival.minute() + MINUTE_TOLERANCE) {
                 Closure closure = closures.get(nextClosure++);
                 closeRoads(closure);
             } else {
@@ -95,6 +97,9 @@ public final class Simulation {
             if (truck.remainingPath.isEmpty()) {
                 Path path = findPath(truck);
                 if (path == null) {
+                    if (!closed.isEmpty() && reassignPickup(truck, stop, minute)) {
+                        continue;
+                    }
                     truck.failure = "No open route to " + stop.station().id();
                     return;
                 }
@@ -102,7 +107,7 @@ public final class Simulation {
             }
             Link link = truck.remainingPath.removeFirst();
             double arrival = minute + link.minutes();
-            if (arrival > scenario.deadlineMinutes() + EPSILON) {
+            if (!scenario.withinDeadline(arrival)) {
                 truck.failure = "Deadline before reaching " + stop.station().id();
                 return;
             }
@@ -119,6 +124,46 @@ public final class Simulation {
     private Path findPath(TruckState truck) {
         String target = truck.stops.getFirst().station().nodeId();
         return graph.fastestPath(truck.node, target, closed);
+    }
+
+    private boolean reassignPickup(TruckState truck, PlannedStop pickup, double minute) {
+        if (truck.load != 0 || pickup.pickup() == 0) {
+            return false;
+        }
+        PlannedStop delivery = truck.stops.stream().skip(1).findFirst().orElseThrow();
+        Path onward = graph.fastestPath(pickup.station().nodeId(), delivery.station().nodeId(), closed);
+        if (onward == null) {
+            return false;
+        }
+
+        TruckState replacement = null;
+        double earliest = Double.POSITIVE_INFINITY;
+        for (TruckState idle : trucks) {
+            if (!idle.stops.isEmpty() || idle.load != 0 || idle.truck.capacity() < pickup.pickup()) {
+                continue;
+            }
+            Path approach = graph.fastestPath(idle.node, pickup.station().nodeId(), closed);
+            if (approach == null) {
+                continue;
+            }
+            double finish = minute + approach.minutes() + onward.minutes();
+            if (scenario.withinDeadline(finish) && finish < earliest) {
+                replacement = idle;
+                earliest = finish;
+            }
+        }
+        if (replacement == null) {
+            return false;
+        }
+
+        replacement.stops.add(truck.stops.removeFirst());
+        replacement.stops.add(truck.stops.removeFirst());
+        TruckState assigned = replacement;
+        if (arrivals.stream().noneMatch(arrival -> arrival.truck() == assigned)) {
+            arrivals.add(new Arrival(assigned, minute));
+        }
+        reassignments.add(new Reassignment(truck.truck.id(), assigned.truck.id(), pickup.station().id(), minute));
+        return true;
     }
 
     private void visit(TruckState truck, PlannedStop stop) {
@@ -150,7 +195,7 @@ public final class Simulation {
         List<TruckTrace> traces = trucks.stream()
                 .map(truck -> new TruckTrace(truck.truck.id(), List.copyOf(truck.movements), List.copyOf(truck.visits), truck.failure))
                 .toList();
-        return new SimulationResult(new Solution(routes), complete, unmet, distance, makespan, stock, traces, closures, reroutes);
+        return new SimulationResult(new Solution(routes), complete, unmet, distance, makespan, stock, traces, closures, reroutes, reassignments);
     }
 
     private static List<String> edgeIds(Deque<Link> path) {
